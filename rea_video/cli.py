@@ -944,6 +944,12 @@ def cmd_memory(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from .serve import serve
+
+    return serve(Path(args.out), host=args.host, port=args.port, open_browser=args.open)
+
+
 def _cli_lang(argv: list[str] | None) -> str | None:
     """CLI language: an explicit --lang, then $REA_VIDEO_LANG, then prefs lang."""
     from .memory import pref
@@ -1190,6 +1196,13 @@ def main(argv: list[str] | None = None) -> int:
     me = sub.add_parser("memory", help="看记住了什么：偏好、常见纠正类型；可导出为评测样本")
     me.add_argument("--export-labels", metavar="YAML")
     me.set_defaults(func=cmd_memory)
+
+    sv = sub.add_parser("serve", help="起本地工作台：上传视频、排队拆解、看报告（只绑本机、无登录）")
+    sv.add_argument("--out", default="out", help="项目根目录，默认 ./out（每个项目一个子目录）")
+    sv.add_argument("--host", default="127.0.0.1", help="监听地址，默认只绑 127.0.0.1")
+    sv.add_argument("--port", type=int, default=8765, help="端口，默认 8765")
+    sv.add_argument("--open", action="store_true", help="启动后打开浏览器")
+    sv.set_defaults(func=cmd_serve)
 
     for sp in sub.choices.values():  # also accept `rea-video decompose x.mp4 --env-file ...` and `<cmd> --lang en`
         sp.add_argument("--env-file", default=argparse.SUPPRESS, help=argparse.SUPPRESS)

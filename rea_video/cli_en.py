@@ -171,6 +171,11 @@ HELP = {
     "prefs.remove_note": "remove preference note #N (1-based)",
     "memory": "show what is remembered: preferences and common corrections; can export them as eval samples",
     "memory.export_labels": "export remembered corrections to a labels YAML file for rea-video eval",
+    "serve": "start the local workbench: upload videos, queue breakdowns, read reports (binds localhost, no login)",
+    "serve.out": "project root, default ./out (one subdirectory per project)",
+    "serve.host": "address to bind, default 127.0.0.1 only",
+    "serve.port": "port, default 8765",
+    "serve.open": "open a browser once it is up",
 }
 
 

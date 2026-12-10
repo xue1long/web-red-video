@@ -29,6 +29,8 @@ ocr = [
 # 本地语音识别（SenseVoice，中英日韩粤）：没有字幕、没开 VLM 时也能拿到带时间的台词；首次使用下载约 160 MB 模型
 # 同一个包也用来分说话人（pyannote 分段 + 3D-Speaker 音色向量，另下约 35 MB）
 asr = ["sherpa-onnx>=1.12"]
+# 抖音这类 yt-dlp 要 cookie 的站，改用一次无头浏览器取播放地址（复用本机 Chrome，不用 playwright install）
+douyin = ["playwright>=1.40"]
 dev = ["pytest>=7", "jsonschema>=4"]
 
 [project.scripts]
@@ -38,7 +40,7 @@ rea-video = "rea_video.cli:main"
 include = ["rea_video*"]
 
 [tool.setuptools.package-data]
-rea_video = ["capabilities/*.yaml", "capabilities/*.json", "capabilities/*.md", "capabilities/models/*.yaml"]
+rea_video = ["capabilities/*.yaml", "capabilities/*.json", "capabilities/*.md", "capabilities/models/*.yaml", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

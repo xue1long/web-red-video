@@ -51,12 +51,18 @@ pip install "rea-video[ocr,asr] @ git+https://github.com/JuneYaooo/rea-video"   
 
 **VLM（建议配置，不强制）**：VLM 是能看图/看视频的多模态大模型（Gemini、GPT-4o、豆包、Qwen-VL 等）。不开 VLM，工具只靠像素统计、帧率、OCR、元数据判断，照样能跑完、出报告，但**实拍 / AI / 3D 的区分明显变弱**，音效清单也只有信号层的低置信候选。开了 VLM，工具会把每个镜头的短片段和关键帧发给它，再和确定性结果融合。
 
+想从抖音链接直接下视频（工作台的「粘链接」），装 `pip install "rea-video[douyin]"`：它用一次无头浏览器读页面里的播放地址（复用本机 Chrome，不用 `playwright install`），因为 yt-dlp 对抖音一律要 fresh cookies。没装时会报错并写明怎么装。
+
+**推理型 VLM（MiniMax M4 / M3.1-Flash 这类）要留意两件事**：它们的思考 token 也算进 `max_tokens`，默认 effort 是 `max`，所以小预算的调用会「想完了没额度写正文」。客户端已经会自动处理——正文为空或不是 JSON 时降到 `reasoning_effort=low` 重试，回答被截断时把预算翻倍；想直接固定下来就设 `REA_VLM_REASONING_EFFORT=low`。另外 M4 的 OpenAI 兼容端点不收 `image_url` 里的 video/mp4，客户端会自动改用 `video_url` 那一栏，再被拒就只发关键帧。
+
 两种配置：
 
 - Gemini：设置 `GEMINI_API_KEY`（模型用 `REA_GEMINI_MODEL` 改），走 Gemini 官方接口，连声音一起看视频片段；视频会上传到 Google，用完即删
 - 其他多模态模型：设置 `REA_VLM_BASE_URL` / `REA_VLM_API_KEY` / `REA_VLM_MODEL`（可写多个模型、逗号分隔，前一个失败自动换下一个）。设置了这一组时优先用它
 
 用 `--env-file <某个 .env>` 读取配置。**不要把密钥写进对话、仓库或报告，也不要打开 .env 看内容。**
+
+用工作台（`rea-video serve`）时也能在顶栏「设置」里配：选提供商 → 填 key → 点「获取模型列表」→ 选模型 → 勾「设为当前使用」。它存在 `~/.rea-video/vlm.json`，**比上面的环境变量优先**，设置页顶部会写当前生效的是哪一份；删掉这个文件就回到环境变量。
 
 用户没配 VLM 时：照常不加 `--vlm` 跑，不要因此中止任务。
 

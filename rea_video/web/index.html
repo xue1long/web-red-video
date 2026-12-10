@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REA-VIDEO · 工作台</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="list">
+
+<header class="brand">
+  <a class="logo" href="#/"><i></i>REA-VIDEO</a>
+  <span class="tagline">视频逆向拆解工作台</span>
+  <span class="spacer"></span>
+  <span class="queue" id="queue" hidden></span>
+  <button class="btn ghost mini" id="settings-open">设置</button>
+</header>
+
+<div class="offline" id="offline" hidden></div>
+
+<main id="list" class="wrap">
+  <div class="toolbar">
+    <h1>项目</h1>
+    <span class="count" id="count"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="upload-open">上传视频</button>
+  </div>
+
+  <section class="grid" id="grid"></section>
+</main>
+
+<main id="detail" class="detail" hidden>
+  <div class="dhead">
+    <a class="back" href="#/">← 返回</a>
+    <div class="dtitle" id="dname"></div>
+    <span class="tags" id="dtags"></span>
+    <span class="spacer"></span>
+    <button class="btn ghost" data-act="open">原报告 ↗</button>
+    <button class="btn ghost" data-act="zip">导出 zip</button>
+    <button class="btn" data-act="run">重跑</button>
+    <button class="btn danger" data-act="del">删除</button>
+  </div>
+
+  <div class="warn" id="dwarn" hidden></div>
+
+  <div class="dbody">
+    <aside class="side">
+      <video id="dvideo" controls playsinline preload="metadata"></video>
+      <dl id="dmeta"></dl>
+    </aside>
+    <div class="frame-wrap">
+      <iframe id="dframe" title="拆解报告" loading="lazy"></iframe>
+      <div class="placeholder" id="dplaceholder" hidden></div>
+    </div>
+  </div>
+</main>
+
+<!-- 上传：① 拖 / 粘 / 选文件　② 粘链接让服务端下载 -->
+<dialog id="upload">
+  <div class="up2">
+    <h2>上传视频</h2>
+    <p class="hint" id="up-hint"></p>
+
+    <label class="zone" id="zone-file">
+      <input type="file" id="file" accept="video/*" multiple hidden>
+      <b>拖进来，或 Ctrl+V 粘贴，或点击选择</b>
+      <span>mp4 / mov / mkv / webm / m4v / avi · 单个不超过 2 GB · 可多选</span>
+    </label>
+    <div class="up" id="up" hidden><div class="bar"><i></i></div><span></span></div>
+
+    <div class="zone link">
+      <b>粘一个视频链接</b>
+      <span>直链直接下；B 站 / YouTube / 抖音这类页面交给 yt-dlp，下完自动排队</span>
+      <div class="linkrow">
+        <input id="link-url" type="text" placeholder="https://…" autocomplete="off" spellcheck="false">
+        <button class="btn" id="link-go">下载</button>
+      </div>
+      <div class="up" id="link-prog" hidden><div class="bar"><i></i></div><span></span></div>
+      <p class="hint err" id="link-msg" hidden></p>
+    </div>
+
+    <menu><button class="btn ghost" id="upload-close">关闭</button></menu>
+  </div>
+</dialog>
+
+<!-- 重跑选项：从详情页的「重跑」打开 -->
+<dialog id="opts">
+  <form method="dialog">
+    <h2>重跑选项</h2>
+    <p class="hint" id="optfile"></p>
+
+    <label class="opt"><input type="checkbox" checked name="stems">
+      <span><b>分离人声与配乐</b><em>出 stems/ 三轨，复核声音用</em></span></label>
+
+    <label class="opt"><input type="checkbox" checked name="packaging">
+      <span><b>做包装层</b><em>字幕时间轴、花字、贴纸、音效卡点 · 约多 3 分钟</em></span></label>
+
+    <label class="opt"><input type="checkbox" name="vlm">
+      <span><b>开 VLM</b><em>多模态模型逐镜判断 · 用设置里「当前使用」的提供商</em></span></label>
+
+    <div class="row">
+      <label>字幕语言
+        <select name="ocr"><option value="zh">中英</option><option value="en">英</option><option value="ja">日</option><option value="ko">韩</option></select>
+      </label>
+      <label>台词语言
+        <select name="asr"><option value="auto">自动</option><option value="bn">孟加拉语</option></select>
+      </label>
+    </div>
+
+    <p class="note">旧的 breakdown.json 会先备份成 breakdown.prev.json，重跑覆盖其余文件。</p>
+    <menu>
+      <button class="btn ghost" value="cancel">取消</button>
+      <button class="btn" value="ok">开始重跑</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <div class="set">
+    <nav class="setnav">
+      <div class="setnav-title">设置</div>
+      <button class="setnav-item on" data-panel="providers">模型提供商</button>
+      <button class="setnav-item" data-panel="defaults">拆解默认</button>
+    </nav>
+
+    <section class="setpane" data-pane="providers">
+      <h2>模型提供商</h2>
+      <p class="hint" id="set-effective"></p>
+
+      <div class="chips" id="set-chips"></div>
+
+      <div class="setform">
+        <label>名称<input id="set-name" type="text" placeholder="MiniMax" autocomplete="off"></label>
+        <label>Base URL<input id="set-base" type="text" placeholder="https://api.minimax.io/v1" autocomplete="off"></label>
+        <label>API key<input id="set-key" type="password" autocomplete="off" placeholder="填好点「获取模型列表」，key 存在 ~/.rea-video/vlm.json"></label>
+        <label>模型
+          <span class="mrow">
+            <select id="set-model"></select>
+            <input id="set-manual" type="text" placeholder="或手填模型 id" autocomplete="off">
+          </span>
+        </label>
+      </div>
+
+      <div class="setactions">
+        <button class="btn ghost" id="set-fetch">获取模型列表</button>
+        <button class="btn danger" id="set-drop">删除这个提供商</button>
+        <span class="spacer"></span>
+        <label class="use"><input type="checkbox" id="set-active"> 设为当前使用</label>
+      </div>
+
+      <p class="hint err" id="set-msg" hidden></p>
+
+      <menu>
+        <button class="btn ghost" id="set-close">关闭</button>
+        <button class="btn" id="set-save">保存</button>
+      </menu>
+    </section>
+
+    <section class="setpane" data-pane="defaults" hidden>
+      <h2>拆解默认</h2>
+      <p class="hint">工作台起的拆解用这一套；命令行仍看 <code>rea-video prefs</code>，两边互不覆盖。</p>
+
+      <div class="setform">
+        <label>VLM
+          <select id="def-vlm">
+            <option value="auto">自动 —— 配了提供商就开，没配就关</option>
+            <option value="on">总是开</option>
+            <option value="off">总是关</option>
+          </select>
+        </label>
+        <label>字幕语言
+          <select id="def-ocr"><option value="zh">中英</option><option value="en">英</option><option value="ja">日</option><option value="ko">韩</option></select>
+        </label>
+        <label>台词语言
+          <select id="def-asr"><option value="auto">自动</option><option value="bn">孟加拉语</option></select>
+        </label>
+        <label class="use"><input type="checkbox" id="def-stems"> 分离人声与配乐</label>
+        <label class="use"><input type="checkbox" id="def-packaging"> 做包装层（字幕时间轴 / 花字 / 贴纸 / 音效卡点，约多 3 分钟）</label>
+        <label>上传视频的清晰度上限
+          <select id="def-edge">
+            <option value="1920">1080p —— 推荐，4K 素材先降一版再拆</option>
+            <option value="1280">720p —— 最快</option>
+            <option value="0">原始，不降分辨率</option>
+          </select>
+        </label>
+      </div>
+
+      <p class="hint err" id="def-msg" hidden></p>
+
+      <menu>
+        <button class="btn ghost" id="def-close">关闭</button>
+        <button class="btn" id="def-save">保存</button>
+      </menu>
+    </section>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

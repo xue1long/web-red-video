@@ -115,6 +115,11 @@ def _effort_from_env() -> str:
     return effort
 
 
+# 每个调用都期望一个 JSON 对象；推理模型（MiniMax M4）不给这条约束就爱写散文
+JSON_ONLY = ("你是一个只输出 JSON 的接口。回复里只能有一个 JSON 对象：不要 markdown 代码块，"
+             "不要解释，不要前言后语。")
+
+
 SETUP_HINT = ("建议配置 VLM：设置 GEMINI_API_KEY 直接用 Gemini；用其他多模态模型（GPT-4o、豆包、Qwen-VL 等）时，"
               "设置 REA_VLM_BASE_URL、REA_VLM_API_KEY、REA_VLM_MODEL。配好后加 --vlm 重跑")
 SETUP_HINT_EN = ("configure a VLM: set GEMINI_API_KEY to use Gemini directly; for another multimodal model (GPT-4o, Doubao, Qwen-VL...), "
@@ -199,6 +204,8 @@ class VLMClient:
         self.models = list(cfg.models)  # reordered: the last model that answered goes first
         self.video_part = cfg.video_part if cfg.video_part in ("image_url", "video_url") else "image_url"
         self._part_settled = cfg.video_part in ("image_url", "video_url")  # set by the user, or learned from an answer / a second refusal
+        self.drop_video = False  # 端点明确说收不了视频片段之后，这次运行只发关键帧
+        self._low_effort = False  # 端点把正文全塞进 reasoning_content 时，这次运行改用 low effort
         self._lock = threading.Lock()
         host = re.sub(r"^https?://", "", cfg.base_url).split("/")[0].rsplit("@", 1)[-1].split(":")[0]
         if cfg.base_url.lower().startswith("http://") and host not in ("localhost", "127.0.0.1", "::1", "[::1]"):
@@ -213,11 +220,14 @@ class VLMClient:
     def describe(self) -> str:
         return self.cfg.describe()
 
-    def _post(self, model: str, content: list[dict], max_tokens: int) -> tuple[str, str]:
+    def _post(self, model: str, content: list[dict], max_tokens: int, effort: str | None = None) -> tuple[str, str]:
         """The answer text and its finish_reason ("length" = cut off at max_tokens)."""
-        body = json.dumps({"model": model, "messages": [{"role": "user", "content": content}],
+        body = json.dumps({"model": model,
+                           "messages": [{"role": "system", "content": JSON_ONLY},
+                                        {"role": "user", "content": content}],
                            "max_tokens": max_tokens, "temperature": 0.2,
-                           **({"reasoning_effort": self.cfg.reasoning_effort} if self.cfg.reasoning_effort else {})}).encode()
+                           **({"reasoning_effort": effort or self.cfg.reasoning_effort}
+                              if (effort or self.cfg.reasoning_effort) else {})}).encode()
         # urllib's default "Python-urllib/x.y" gets a 403 from some gateways, which looks like a bad key
         req = urllib.request.Request(self.cfg.base_url + "/chat/completions", data=body, method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.cfg.api_key}",
@@ -233,6 +243,11 @@ class VLMClient:
         if isinstance(content, list):  # some gateways return content parts
             content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
         if not isinstance(content, str) or not content.strip():
+            # 推理模型（如 MiniMax M4）有时把正文放在 reasoning_content 里，content 留空
+            reasoning = (choice.get("message") or {}).get("reasoning_content") or (choice.get("message") or {}).get("reasoning")
+            if isinstance(reasoning, str) and reasoning.strip():
+                content = reasoning
+        if not isinstance(content, str) or not content.strip():
             # a thinking model can spend the whole budget reasoning and return no answer at all
             raise TruncatedAnswer("empty VLM answer (cut off at max_tokens)") if finish == "length" else ValueError("empty VLM answer")
         return content, finish
@@ -246,11 +261,17 @@ class VLMClient:
         while True:
             finish = ""
             try:
-                text, finish = self._post(model, content, budget)
+                text, finish = self._post(model, content, budget, effort="low" if self._low_effort else None)
                 out = parse_json(text)
             except ValueError as exc:
                 cut = isinstance(exc, TruncatedAnswer) or finish == "length"
                 if not cut:
+                    if not self._low_effort and self.cfg.reasoning_effort != "low":
+                        # 推理模型（MiniMax M4）默认 effort=max：预算全花在思考上，或者干脆写成散文。
+                        # 降一档推理强度再问一次，之后这次运行都用那一档。
+                        self._low_effort = True
+                        LOG.info("VLM %s 没给出 JSON（%s），改用 reasoning_effort=low 再问", model, str(exc)[:80])
+                        continue
                     raise
                 if budget >= ceiling:
                     raise TruncatedAnswer(f"{exc} (cut off at max_tokens={budget}; raise REA_VLM_MAX_TOKENS)") from None
@@ -288,8 +309,14 @@ class VLMClient:
         swapped = False
 
         def build(video_part: str) -> list[dict]:
-            parts = [{"type": video_part, video_part: {"url": _data_uri(p, mime)}} if mime.startswith("video/")
-                     else {"type": "image_url", "image_url": {"url": _data_uri(p, mime)}} for p, mime in media]
+            parts = []
+            for p, mime in media:
+                if mime.startswith("video/"):
+                    if self.drop_video:  # 这个端点不收视频片段，只发关键帧
+                        continue
+                    parts.append({"type": video_part, video_part: {"url": _data_uri(p, mime)}})
+                else:
+                    parts.append({"type": "image_url", "image_url": {"url": _data_uri(p, mime)}})
             return parts + [{"type": "text", "text": prompt}]
 
         content = build(part)
@@ -298,7 +325,7 @@ class VLMClient:
         with self._lock:
             models_snapshot = list(self.models)
         for model in models_snapshot:
-            for attempt in range(2):
+            for attempt in range(4):
                 try:
                     t = time.time()
                     out = self._answer(model, content, max_tokens)
@@ -327,6 +354,13 @@ class VLMClient:
                         if has_video and not self._part_settled and not swapped:
                             # some endpoints take a clip only as a video_url part: try that form once
                             part, swapped = "video_url", True
+                            content = build(part)
+                            continue
+                        if has_video and not self.drop_video and "video" in why.lower():
+                            # the endpoint says it cannot take a clip at all (MiniMax M4: "media type video/mp4
+                            # not supported"): send keyframes only for the rest of this run
+                            self.drop_video = True
+                            LOG.info("VLM: %s 不收视频片段，之后只发关键帧", model)
                             content = build(part)
                             continue
                         if swapped:  # refused both ways: this endpoint does not take clips, stop trying the other form

@@ -43,9 +43,12 @@ def _stft(x: np.ndarray) -> np.ndarray:
     return np.abs(np.fft.rfft(x[idx] * np.hanning(N_FFT)[None, :], axis=1)).astype(np.float32)
 
 
-def _median_filter(a: np.ndarray, size: int, axis: int, chunk: int = 600) -> np.ndarray:
+def _median_filter(a: np.ndarray, size: int, axis: int, chunk: int | None = None) -> np.ndarray:
     pad = size // 2
     if axis == 0:
+        if chunk is None:
+            # 窗口副本按 ~96 MB 分块：长视频（几千帧以上）下一次性分配 GB 级数组会直接 OOM
+            chunk = max(8, min(600, int(96 * 1024 * 1024 / max(1, a.shape[1] * size * 4))))
         padded = np.pad(a, ((pad, pad), (0, 0)), mode="edge")
         out = np.empty_like(a)
         for s in range(0, a.shape[0], chunk):
