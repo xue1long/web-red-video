@@ -27,7 +27,11 @@ def home() -> Path:
 
 
 def drafts_root() -> Path:
-    return home() / DRAFT_DIRNAME
+    """草稿目录：默认在本机 `$REA_VIDEO_HOME/drafts`，可以在设置里改（换盘、放到更大的盘）。"""
+    from . import defaults
+
+    pick = (defaults.load().get("drafts_root") or "").strip()
+    return Path(pick).expanduser().resolve() if pick else home() / DRAFT_DIRNAME
 
 
 def resolve_root(explicit: str | None = None) -> Path:

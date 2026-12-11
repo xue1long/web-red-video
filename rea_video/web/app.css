@@ -220,6 +220,9 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;margin:16px 0 0;paddin
 }
 .setform input:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.pick{display:flex;gap:8px}
+.pick input{flex:1}
+.pick .btn{white-space:nowrap}
 .setactions{display:flex;align-items:center;gap:8px;margin:14px 0 4px;flex-wrap:wrap}
 .use{display:inline-flex;align-items:center;gap:6px;color:var(--fg);font-size:12.5px;cursor:pointer}
 .use input{accent-color:var(--accent)}

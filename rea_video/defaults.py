@@ -12,7 +12,8 @@ from .util import ASR_LANGS, OCR_LANGS
 
 DEFAULTS = {"vlm": "auto", "ocr_lang": "zh", "asr_lang": "auto", "stems": True, "packaging": True,
             "max_edge": 1920,  # 上传/下载的视频长边超过它就先降一版再拆解；0 = 不降
-            "library_root": ""}  # 素材库位置（OneDrive 里的目录）；空 = ./out
+            "library_root": "",  # 素材库位置（OneDrive 里的目录）；空 = ./out
+            "drafts_root": ""}  # 本机草稿位置；空 = $REA_VIDEO_HOME/drafts
 
 
 def path() -> Path:
@@ -88,4 +89,9 @@ def _validate(d: dict) -> dict:
         if path and len(path) > 400:
             raise ValueError("library_root 太长了")
         out["library_root"] = path
+    if "drafts_root" in d:
+        path = str(d["drafts_root"] or "").strip()
+        if path and len(path) > 400:
+            raise ValueError("drafts_root 太长了")
+        out["drafts_root"] = path
     return out

@@ -485,21 +485,56 @@ function fillLibrary(lib) {
   $("lib-root").value = lib.root || "";
   $("lib-drafts").value = lib.drafts || "";
   $("lib-msg").hidden = true;
+  for (const b of document.querySelectorAll('[data-pick]')) b.disabled = !lib.dialogs;
 }
+
+// 服务端弹「选择文件夹」对话框：先 POST 开一个选择任务，再轮询结果
+async function pickFolder(kind, inputId, button) {
+  const msg = $("lib-msg");
+  msg.hidden = true;
+  const old = button.textContent;
+  button.disabled = true;
+  button.textContent = "等对话框…";
+  try {
+    const { id, error } = await api("/api/browse", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, initial: $(inputId).value.trim() }),
+    });
+    if (error) throw new Error(error);
+    for (let i = 0; i < 240; i++) {
+      await sleep(750);
+      const got = await api(`/api/browse/${id}`);
+      if (got.state === "waiting") continue;
+      if (got.state === "picked") { $(inputId).value = got.path; break; }
+      if (got.error) { msg.hidden = false; msg.textContent = got.error; }
+      break;
+    }
+  } catch (e) {
+    msg.hidden = false;
+    msg.textContent = `选不了：${e.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = old;
+  }
+}
+
+document.querySelectorAll("[data-pick]").forEach((b) =>
+  b.addEventListener("click", () => pickFolder(b.dataset.pick, b.dataset.pick === "library" ? "lib-root" : "lib-drafts", b)));
 
 $("lib-save").addEventListener("click", async () => {
   const msg = $("lib-msg");
   msg.hidden = true;
   const root = $("lib-root").value.trim();
+  const drafts = $("lib-drafts").value.trim();
   if (!root) {
     msg.hidden = false;
-    msg.textContent = "库位置不能为空（要回到默认的 ./out，用命令行 --out 或不带参数的 serve）";
+    msg.textContent = "库位置不能为空（想回到默认的 ./out，用命令行 --out 或不带参数的 serve）";
     return;
   }
   try {
     settingsCache = await api("/api/settings", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ defaults: { library_root: root } }),
+      body: JSON.stringify({ defaults: { library_root: root, drafts_root: drafts } }),
     });
     fillLibrary(settingsCache.library || {});
     fillDefaults(settingsCache.defaults || {});

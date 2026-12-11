@@ -205,8 +205,18 @@
       <p class="hint">跑完的项目放这里。可以指向 OneDrive 里的文件夹，几台机器共用同一份；拆解本身在本机草稿区跑，草稿不会进这个目录。</p>
 
       <div class="setform">
-        <label>库位置<input id="lib-root" type="text" placeholder="D:\OneDrive\rea-video-library" autocomplete="off" spellcheck="false"></label>
-        <label>本机草稿（只读）<input id="lib-drafts" type="text" disabled></label>
+        <label>库位置
+          <span class="pick">
+            <input id="lib-root" type="text" placeholder="D:\OneDrive\rea-video-library" autocomplete="off" spellcheck="false">
+            <button class="btn ghost" data-pick="library">选择…</button>
+          </span>
+        </label>
+        <label>本机草稿
+          <span class="pick">
+            <input id="lib-drafts" type="text" placeholder="留空 = ~/.rea-video/drafts" autocomplete="off" spellcheck="false">
+            <button class="btn ghost" data-pick="drafts">选择…</button>
+          </span>
+        </label>
       </div>
 
       <p class="hint">换库不会搬走旧库里的项目；旧项目用 <code>rea-video library import</code> 搬过来。</p>

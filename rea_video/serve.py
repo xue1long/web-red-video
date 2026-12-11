@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import defaults as workbench_defaults
-from . import browser, library, vlmsettings
+from . import browse, browser, library, vlmsettings
 from .i18n import U
 from .util import LOG, read_json, write_json
 
@@ -89,6 +89,7 @@ class Workbench:
         self._lock = threading.Lock()
         self._summary_cache: dict[str, tuple[float, dict]] = {}
         self._worker: threading.Thread | None = None
+        self.picker = browse.Picker()  # 服务端弹的「选择文件夹」对话框（browse.py）
 
     # ------------------------------------------------------------ 磁盘
     def dir(self, slug: str) -> Path:
@@ -906,8 +907,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 view = vlmsettings.public()
                 view["defaults"] = workbench_defaults.load()
-                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts)}
+                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts),
+                                   "dialogs": bool(browse.available())}
                 return self._json(view)
+            if path.startswith("/api/browse/"):
+                got = self.wb.picker.status(path.rsplit("/", 1)[-1])
+                return self._json(got) if got else self._error(404, "没有这个选择任务")
             if path.startswith("/api/downloads/"):
                 dl = self.wb.downloads.get(path.rsplit("/", 1)[-1])
                 return self._json(dl) if dl else self._error(404, "没有这个下载任务")
@@ -986,6 +991,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             return self._error(403, "拒绝跨源请求")
         try:
+            if path == "/api/browse":
+                body = self._body_json()
+                title = "选择素材库" if body.get("kind") == "library" else "选择本机草稿目录"
+                return self._json(self.wb.picker.start(title, str(body.get("initial") or "")))
             if path == "/api/settings":
                 body = self._body_json()
                 if isinstance(body.get("defaults"), dict):
@@ -998,9 +1007,18 @@ class Handler(BaseHTTPRequestHandler):
                             self.wb.root = target
                             self.wb._summary_cache.clear()  # noqa: SLF001
                         LOG.info("library switched to %s", target)
+                    if "drafts_root" in body["defaults"]:  # 草稿换盘：新草稿落到新目录
+                        pick = str(saved.get("drafts_root") or "").strip()
+                        target = Path(pick).expanduser().resolve() if pick else library.drafts_root()
+                        target.mkdir(parents=True, exist_ok=True)
+                        with self.wb._lock:  # noqa: SLF001
+                            self.wb.drafts = target
+                            self.wb._summary_cache.clear()  # noqa: SLF001
+                        LOG.info("drafts switched to %s", target)
                 view = vlmsettings.public(vlmsettings.save(body) if "providers" in body else None)
                 view["defaults"] = workbench_defaults.load()
-                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts)}
+                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts),
+                                   "dialogs": bool(browse.available())}
                 return self._json(view)
             if path == "/api/settings/models":
                 body = self._body_json()
