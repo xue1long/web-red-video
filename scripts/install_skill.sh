@@ -116,21 +116,26 @@ for home in "$HOME/.claude" "$HOME/.codex" "$HOME/.agents" "$HOME/.gemini"; do
   [ -d "$home" ] && targets+=("$home/skills")
 done
 [ ${#targets[@]} -eq 0 ] && targets=("$HOME/.claude/skills")
-for dir in "${targets[@]}"; do
-  mkdir -p "$dir"
-  dest="$dir/rea-video"
-  if [ -e "$dest" ] && [ ! -L "$dest" ]; then
-    # ln -sfn 遇到真实目录会把链接建到它里面，还报成功
-    echo "⚠ $dest 是一个真实目录（旧的手动拷贝？），跳过。删掉或改名后重跑。" >&2
-    continue
-  fi
-  if [ "$IS_WIN" -eq 1 ]; then
-    # Git Bash 把目录联接当作符号链接（-L 为真），重跑时先删掉旧联接（rmdir 只删联接，不动目标）
-    [ -L "$dest" ] && cmd //c rmdir "$(cygpath -w "$dest")"
-    cmd //c mklink //J "$(cygpath -w "$dest")" "$(cygpath -w "$ROOT/skills/rea-video")" >/dev/null
-  else
-    ln -sfn "$ROOT/skills/rea-video" "$dest"
-  fi
-  echo "linked $dest"
+# skills/ 下每个带 SKILL.md 的目录都链出去（rea-video、libtv-process……），新增 skill 不用改这里
+for skill_path in "$ROOT"/skills/*/; do
+  skill="$(basename "$skill_path")"
+  [ -f "$ROOT/skills/$skill/SKILL.md" ] || continue
+  for dir in "${targets[@]}"; do
+    mkdir -p "$dir"
+    dest="$dir/$skill"
+    if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+      # ln -sfn 遇到真实目录会把链接建到它里面，还报成功
+      echo "⚠ $dest 是一个真实目录（旧的手动拷贝？），跳过。删掉或改名后重跑。" >&2
+      continue
+    fi
+    if [ "$IS_WIN" -eq 1 ]; then
+      # Git Bash 把目录联接当作符号链接（-L 为真），重跑时先删掉旧联接（rmdir 只删联接，不动目标）
+      [ -L "$dest" ] && cmd //c rmdir "$(cygpath -w "$dest")"
+      cmd //c mklink //J "$(cygpath -w "$dest")" "$(cygpath -w "$ROOT/skills/$skill")" >/dev/null
+    else
+      ln -sfn "$ROOT/skills/$skill" "$dest"
+    fi
+    echo "linked $dest"
+  done
 done
 echo "done. 试试：rea-video --help"
