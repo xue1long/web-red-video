@@ -174,13 +174,21 @@ class Workbench:
         if suffix not in VIDEO_EXT:
             suffix = ".mp4"
         d = self.drafts / slug  # 新项目先落草稿；拆完再入库（ADR-0006）
-        d.mkdir(parents=True)
+        for _ in range(8):  # 两次上传抢同一个名字时，后者换个后缀重试，而不是 500
+            try:
+                d.mkdir(parents=True)
+                break
+            except FileExistsError:
+                slug = library.free_slug(slug, self._roots())
+                d = self.drafts / slug
+        else:
+            raise ValueError("建目录失败：草稿区里同名的太多")
         source = "source" + suffix
         shutil.move(str(shrunk), str(d / source))
         meta = {"slug": slug, "name": name, "source": source,
                 "sha256_head": digest, "params": params, "created": _now()}
         if original is not None and original.is_file():
-            keep = "source-original" + original.suffix.lower()
+            keep = "source-original" + suffix
             shutil.move(str(original), str(d / keep))
             meta["original"] = keep  # 4K 原片留档，重跑时还能拿回来
         meta.update(extra or {})
