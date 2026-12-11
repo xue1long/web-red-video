@@ -1,7 +1,7 @@
 // 工作台前端：只和 /api/* 说话，不猜任何状态。磁盘上的 out/<slug>/ 是唯一真相源。
 
 const $ = (id) => document.getElementById(id);
-const STATE_TEXT = { done: "完成", running: "拆解中", queued: "排队中", failed: "失败", interrupted: "中断", canceled: "已取消" };
+const STATE_TEXT = { done: "完成", running: "拆解中", queued: "排队中", failed: "失败", interrupted: "中断", canceled: "已取消", archive: "流程档案" };
 
 let projects = [];
 let poll = null;
@@ -63,7 +63,7 @@ function card(p) {
       <div class="pthumb">${thumb}<span class="badge ${p.state}"><i class="dot"></i>${STATE_TEXT[p.state] || p.state}</span></div>
       <div class="pbody">
         <div class="pname">${esc(p.name || p.slug)}</div>
-        <div class="pmeta">${p.duration || "—"} · ${p.res || "—"} · ${p.shots ? p.shots + " 镜" : "—"}</div>
+        <div class="pmeta">${p.meta ? esc(p.meta) : `${p.duration || "—"} · ${p.res || "—"} · ${p.shots ? p.shots + " 镜" : "—"}`}</div>
         ${body}
         <div class="pfoot">${p.where === "draft" ? '<span class="tag">草稿</span>' : ""}${(p.params || []).map((t) => `<span class="tag on">${esc(t)}</span>`).join("")}
           <span class="when">${esc(p.when || "")}</span></div>
@@ -81,7 +81,7 @@ function render() {
   $("drafts-count").textContent = drafts.length ? `(${drafts.length})` : "";
   $("grid-drafts").replaceChildren(...drafts.map(card));
   const seen = projects.length;
-  $("count").textContent = seen ? `${inLibrary.length} 个项目` : "素材库还是空的，点右上角「上传视频」";
+  $("count").textContent = seen ? `${inLibrary.length} 个条目` : "素材库还是空的，点右上角「上传视频」";
   const run = projects.filter((p) => p.state === "running").length;
   const queued = projects.filter((p) => p.state === "queued").length;
   $("queue").hidden = !(run || queued);
@@ -107,26 +107,33 @@ function showDetail(slug) {
   if (p.video) { v.hidden = false; if (!v.src.endsWith(p.video)) v.src = p.video; }
   else { v.hidden = true; v.removeAttribute("src"); }
 
-  $("dmeta").innerHTML = [
-    ["时长", p.duration], ["分辨率", p.res], ["镜头", p.shots ? `${p.shots} 个` : "—"],
-    ["拆解耗时", p.took], ["完成时间", p.when],
-    ["位置", p.where === "draft" ? "本机草稿（还没入库）" : "素材库"],
-    ["最后写入", p.updated_by || ""],
-  ].map(([k, val]) => `<dt>${k}</dt><dd>${esc(val || "—")}</dd>`).join("");
+  $("dmeta").innerHTML = (p.meta_rows
+    ? p.meta_rows
+    : [
+        ["时长", p.duration], ["分辨率", p.res], ["镜头", p.shots ? `${p.shots} 个` : "—"],
+        ["拆解耗时", p.took], ["完成时间", p.when],
+        ["位置", p.where === "draft" ? "本机草稿（还没入库）" : "素材库"],
+        ["最后写入", p.updated_by || ""],
+      ]).map(([k, val]) => `<dt>${k}</dt><dd>${esc(val || "—")}</dd>`).join("");
 
   const busy = p.state === "running" || p.state === "queued";
   const runBtn = document.querySelector('[data-act="run"]');
+  runBtn.hidden = p.kind === "case";   // 档案没有视频，谈不上重跑
   runBtn.textContent = busy ? "取消" : "重跑";
   runBtn.dataset.act = busy ? "cancel" : "run";
   document.querySelector('[data-act="open"]').disabled = !p.report;
+  document.querySelector('[data-act="open"]').textContent = p.kind === "case" ? "打开流程页 ↗" : "原报告 ↗";
 
   const frame = $("dframe"), ph = $("dplaceholder");
+  frame.title = p.kind === "case" ? "流程档案" : "拆解报告";
   if (p.report) { frame.hidden = false; ph.hidden = true; if (frame.getAttribute("src") !== p.report) frame.src = p.report; }
   else {
     frame.hidden = true; frame.removeAttribute("src"); ph.hidden = false;
     ph.innerHTML = busy
       ? `<b>${p.phase || "排队中"}</b><span>已 ${hms(p.elapsed || 0)}${p.total_shots ? ` · ${p.done_shots || 0}/${p.total_shots} 镜` : ""}</span><span>报告要等拆完才写出来</span>`
-      : `<b>没有报告</b><span>${esc(p.error || "这个项目里没有 breakdown.json，可以直接重跑")}</span>`;
+      : p.kind === "case"
+        ? `<b>档案里没有 ${esc(p.entry || "index.html")}</b><span>目录里只写了 case.json，流程页没搬进来</span>`
+        : `<b>没有报告</b><span>${esc(p.error || "这个项目里没有 breakdown.json，可以直接重跑")}</span>`;
   }
 }
 
@@ -155,7 +162,10 @@ document.querySelector(".dhead").addEventListener("click", async (e) => {
     else if (act === "run") openRerun(p);
     else if (act === "cancel") { await api(`/api/projects/${activeSlug}/cancel`, { method: "POST" }); toast("已请求取消"); await load(); }
     else if (act === "del") {
-      if (!confirm(`删除项目「${activeSlug}」？整个目录（视频、报告、截图、音轨）都会被删掉，不能恢复。`)) return;
+      const what = p?.kind === "case"
+        ? `删除流程档案「${activeSlug}」？整个目录（流程页、数据、素材）都会被删掉，不能恢复。`
+        : `删除项目「${activeSlug}」？整个目录（视频、报告、截图、音轨）都会被删掉，不能恢复。`;
+      if (!confirm(what)) return;
       await api(`/api/projects/${activeSlug}`, { method: "DELETE" });
       location.hash = "#/";
       await load();

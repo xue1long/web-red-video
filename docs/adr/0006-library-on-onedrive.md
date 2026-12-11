@@ -4,8 +4,8 @@
 
 所以分两层：
 
-- **库**（`$REA_LIBRARY`，比如 `D:\OneDrive\rea-video-library`）：只放跑完的项目。多机可写，无锁，靠"一目录一项目 + `project.json` 最后写"当提交点；目录里出现 `project.json` 才算完成，没有它的半截目录扫描时直接跳过。
-- **草稿**（`$REA_VIDEO_HOME/drafts/<slug>`）：本机磁盘，拆解在这里跑。跑完把目录内容搬进库，**最后**写 `project.json` 落定；搬失败就退回草稿，库里不留半截。
+- **库**（`$REA_LIBRARY`，比如 `D:\OneDrive\rea-video-library`）：只放跑完的东西。多机可写，无锁，靠"一目录一条目 + 落定标记最后写"当提交点；目录里出现标记才算完成，没有标记的半截目录扫描时直接跳过。标记有两种：项目写 `project.json`，流程档案写 `case.json`。
+- **草稿**（`$REA_VIDEO_HOME/drafts/<slug>`）：本机磁盘，拆解在这里跑。跑完把目录内容搬进库，**最后**写 `project.json` 落定；搬失败就把搬过去的搬回草稿，库里不留半截（直接删掉库里的半截目录会把已经搬过去的源文件一起删了）。
 
 `frames/points/`、`vlm_cache/` 这类可重建的缓存不进库，留在本机。
 

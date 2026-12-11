@@ -955,6 +955,28 @@ def cmd_library(args) -> int:
     from . import library
 
     root = library.resolve_root(args.to)
+    if args.action == "add":
+        if not args.src:
+            raise SystemExit(U("rea-video: library add 需要流程档案目录（含 process.json 和 index.html）",
+                               "rea-video: library add needs a case directory (with process.json and index.html)"))
+        case = Path(args.src).expanduser()
+        if not (case / "process.json").is_file():
+            raise SystemExit(U(f"rea-video: {case} 里没有 process.json，不像流程档案",
+                               f"rea-video: {case} has no process.json, not a case directory"))
+        name = args.name or None
+        target = library.promote_case(
+            case, root,
+            meta=library.case_meta(case, name=name, related_project=args.project),
+            name=name, slim=args.slim,
+        )
+        print(U(f"入库流程档案 → {target}", f"imported the case into {target}"))
+        if case.exists():
+            left = [p for p in case.rglob("*") if p.is_file()]
+            size = sum(p.stat().st_size for p in left) / (1 << 20)
+            print(U(f"瘦身跳过 {len(left)} 个文件（{size:.0f} MB）还留在 {case}，要腾空间自己删",
+                     f"--slim left {len(left)} files ({size:.0f} MB) in {case}"))
+        print(U("打开工作台：rea-video serve 后进「素材库」看这张卡", "run rea-video serve and open the card in the library"))
+        return 0
     if args.action == "import":
         if not args.src:
             raise SystemExit(U("rea-video: library import 需要旧的项目目录（通常是 ./out）",
@@ -1233,11 +1255,15 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--open", action="store_true", help="启动后打开浏览器")
     sv.set_defaults(func=cmd_serve)
 
-    lb = sub.add_parser("library", help="素材库：把旧项目导入库里、清理入库中断留下的半截目录")
-    lb.add_argument("action", choices=["import", "sweep"])
-    lb.add_argument("src", nargs="?", help="import：旧的项目目录（通常是 ./out）")
+    lb = sub.add_parser("library", help="素材库：导入旧项目、入库流程档案、清理入库中断留下的半截目录")
+    lb.add_argument("action", choices=["import", "add", "sweep"])
+    lb.add_argument("src", nargs="?", help="import：旧的项目目录（通常是 ./out）；add：流程档案目录")
     lb.add_argument("--to", help="库位置，默认与 serve 同一套解析")
     lb.add_argument("--apply", action="store_true", help="sweep：真的删掉半截目录，不只是列出")
+    lb.add_argument("--name", help="add：入库后的条目名（默认取 brief.json / 发布页标题）")
+    lb.add_argument("--project", help="add：关联的项目 slug（写进 case.json，纯记录）")
+    lb.add_argument("--slim", action="store_true",
+                    help="add：只搬页面要用的东西（视频只留 final_720p.mp4，跳过 200 MB 以上的文件）")
     lb.set_defaults(func=cmd_library)
 
     for sp in sub.choices.values():  # also accept `rea-video decompose x.mp4 --env-file ...` and `<cmd> --lang en`

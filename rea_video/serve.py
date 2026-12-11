@@ -463,9 +463,9 @@ class Workbench:
             for d in sorted(root.iterdir()):
                 if not d.is_dir() or d.name.startswith("."):
                     continue
-                if kind == "library" and not library.is_complete(d):  # 半截入库，不算项目
+                if kind == "library" and not library.is_complete(d):  # 半截入库，不算条目
                     continue
-                if not (d / "project.json").is_file() and not (d / "breakdown.json").is_file():
+                if not any((d / n).is_file() for n in ("project.json", "breakdown.json", library.CASE_MARKER)):
                     continue
                 rows.append(self.one(d.name))
         rows.sort(key=lambda r: (r["state"] == "running", r.get("_when") or 0), reverse=True)
@@ -474,6 +474,8 @@ class Workbench:
         return rows
 
     def one(self, slug: str) -> dict:
+        if (self.dir(slug) / library.CASE_MARKER).is_file():
+            return self._case_row(slug)
         meta = self.meta(slug)
         s = self.summary(slug)
         job = self.jobs.get(slug)
@@ -526,6 +528,49 @@ class Workbench:
                        "stems": params.get("stems") is not False,
                        "packaging": params.get("packaging") is not False}
         return row
+
+    def _case_row(self, slug: str) -> dict:
+        """流程档案条目：没有视频、没有拆解，只有一份能分步读的 index.html。"""
+        d = self.dir(slug)
+        try:
+            meta = read_json(d / library.CASE_MARKER)
+        except (OSError, ValueError):
+            meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        entry = meta.get("entry") or "index.html"
+        page = d / entry
+        stats = meta.get("stats") or {}
+        when = page.stat().st_mtime if page.is_file() else (meta.get("created") or 0)
+        thumb = next((f"/p/{slug}/{c}" for c in meta.get("thumb_candidates", ())
+                      if (d / c).is_file()), None)
+        clock = _clock(stats.get("final_seconds"))
+        meta_line = " · ".join(x for x in (
+            clock if clock and clock != "—" else "",
+            f"{stats['nodes']} 节点" if stats.get("nodes") else "",
+            f"{stats['models']} 个模型" if stats.get("models") else "",
+        ) if x)
+        return {
+            "slug": slug, "kind": "case", "name": meta.get("name") or slug,
+            "subtitle": meta.get("subtitle") or "",
+            "state": "archive", "where": self.where(slug),
+            "duration": clock, "res": "—", "shots": None,
+            "meta": meta_line, "verdict": meta.get("note") or "",
+            "params": [], "when": _stamp(when) if when else "",
+            "took": "", "warn": "", "video": None, "thumb": thumb,
+            "report": f"/p/{slug}/{entry}" if page.is_file() else None,
+            "updated_by": meta.get("updated_by") or "",
+            "meta_rows": [r for r in (
+                ["作者", meta.get("author") or "—"],
+                ["节点", f"{stats['nodes']} 个" if stats.get("nodes") else "—"],
+                ["连线", f"{stats['connections']} 条" if stats.get("connections") else "—"],
+                ["生成素材", f"{stats['generated_seconds']} 秒" if stats.get("generated_seconds") else "—"],
+                ["成片", clock],
+                ["占用", _size(stats.get("bytes"))],
+                ["入库", _stamp(meta.get("created") or 0)],
+                ["来源", meta.get("source_url") or "—"],
+            ) if r[1] not in (None, "", "—")],
+            "opts": {}, "_when": when,
+        }
 
     # ------------------------------------------------------------ 导出
     def export_zip(self, slug: str) -> Path:
@@ -908,6 +953,12 @@ def _clock(seconds) -> str:
         return "—"
     s = int(round(seconds))
     return f"{s // 60}:{s % 60:02d}"
+
+
+def _size(n) -> str:
+    if not isinstance(n, (int, float)) or n <= 0:
+        return "—"
+    return f"{n / (1 << 30):.2f} GB" if n >= 1 << 30 else f"{n / (1 << 20):.0f} MB"
 
 
 def _human(seconds) -> str:
