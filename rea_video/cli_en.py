@@ -176,6 +176,12 @@ HELP = {
     "serve.host": "address to bind, default 127.0.0.1 only",
     "serve.port": "port, default 8765",
     "serve.open": "open a browser once it is up",
+    "serve.out": "library location (a folder that may sit on OneDrive); defaults to $REA_LIBRARY, then library_root in settings, then ./out",
+    "library": "library: import old projects, remove half-imported directories",
+    "library.action": "import or sweep",
+    "library.src": "import: the old projects directory (usually ./out)",
+    "library.to": "library location, resolved the same way as serve",
+    "library.apply": "sweep: actually delete the half-imported directories instead of listing them",
 }
 
 

@@ -60,6 +60,9 @@ a{color:var(--accent);text-decoration:none}
 .linkrow input:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
+h2.sub{margin:34px 0 4px;font-size:17px;padding-left:13px;position:relative}
+h2.sub:before{content:"";position:absolute;left:0;top:.2em;bottom:.2em;width:4px;border-radius:2px;background:var(--muted)}
+#drafts-wrap .hint{margin:0 0 14px;color:var(--muted);font-size:12.5px}
 
 /* 服务连不上 / 上传进度 / 轻提示 */
 .offline{padding:10px 24px;background:var(--accent-soft);color:var(--accent);font-size:13px}
@@ -80,8 +83,8 @@ a{color:var(--accent);text-decoration:none}
   transition:transform .12s,border-color .12s,box-shadow .12s;
 }
 .pcard:hover{transform:translateY(-2px);border-color:#cfc9bb;box-shadow:0 8px 22px #14161b14}
-.pthumb{position:relative;aspect-ratio:4/3;background:var(--soft);border-bottom:1px solid var(--line)}
-.pthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.pthumb{position:relative;aspect-ratio:4/3;background:var(--soft);border-bottom:1px solid var(--line);overflow:hidden}
+.pthumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .pthumb .ph{display:flex;align-items:center;justify-content:center;height:100%;color:var(--muted);font-size:12px}
 
 .badge{

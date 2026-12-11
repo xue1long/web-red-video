@@ -11,7 +11,8 @@ from pathlib import Path
 from .util import ASR_LANGS, OCR_LANGS
 
 DEFAULTS = {"vlm": "auto", "ocr_lang": "zh", "asr_lang": "auto", "stems": True, "packaging": True,
-            "max_edge": 1920}  # 上传/下载的视频长边超过它就先降一版再拆解；0 = 不降
+            "max_edge": 1920,  # 上传/下载的视频长边超过它就先降一版再拆解；0 = 不降
+            "library_root": ""}  # 素材库位置（OneDrive 里的目录）；空 = ./out
 
 
 def path() -> Path:
@@ -81,4 +82,9 @@ def _validate(d: dict) -> dict:
         if edge and (edge < 360 or edge > 4320):
             raise ValueError("max_edge 要么是 0，要么在 360–4320 之间")
         out["max_edge"] = edge
+    if "library_root" in d:
+        path = str(d["library_root"] or "").strip()
+        if path and len(path) > 400:
+            raise ValueError("library_root 太长了")
+        out["library_root"] = path
     return out

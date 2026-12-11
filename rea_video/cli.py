@@ -945,9 +945,38 @@ def cmd_memory(args) -> int:
 
 
 def cmd_serve(args) -> int:
+    from . import library
     from .serve import serve
 
-    return serve(Path(args.out), host=args.host, port=args.port, open_browser=args.open)
+    return serve(library.resolve_root(args.out), host=args.host, port=args.port, open_browser=args.open)
+
+
+def cmd_library(args) -> int:
+    from . import library
+
+    root = library.resolve_root(args.to)
+    if args.action == "import":
+        if not args.src:
+            raise SystemExit(U("rea-video: library import 需要旧的项目目录（通常是 ./out）",
+                               "rea-video: library import needs the old projects directory (usually ./out)"))
+        src = Path(args.src).expanduser()
+        if not src.is_dir():
+            raise SystemExit(U(f"rea-video: 找不到目录 {src}", f"rea-video: no such directory {src}"))
+        moved = library.import_tree(src, root)
+        print(U(f"入库 {len(moved)} 个项目 → {root}", f"imported {len(moved)} projects into {root}"))
+        for name in moved:
+            print(f"  {name}")
+        return 0
+
+    found = library.sweep(root, apply=args.apply)
+    if not found:
+        print(U(f"库里没有半截目录（{root}）", f"no half-imported directories in {root}"))
+        return 0
+    verb = U("已删掉", "removed") if args.apply else U("半截目录（加 --apply 才删）", "half-imported (pass --apply to remove)")
+    print(f"{verb} {len(found)}：{root}")
+    for name in found:
+        print(f"  {name}")
+    return 0
 
 
 def _cli_lang(argv: list[str] | None) -> str | None:
@@ -1198,11 +1227,18 @@ def main(argv: list[str] | None = None) -> int:
     me.set_defaults(func=cmd_memory)
 
     sv = sub.add_parser("serve", help="起本地工作台：上传视频、排队拆解、看报告（只绑本机、无登录）")
-    sv.add_argument("--out", default="out", help="项目根目录，默认 ./out（每个项目一个子目录）")
+    sv.add_argument("--out", default=None, help="素材库位置（放 OneDrive 的目录）；默认取 $REA_LIBRARY > 设置里的 library_root > ./out")
     sv.add_argument("--host", default="127.0.0.1", help="监听地址，默认只绑 127.0.0.1")
     sv.add_argument("--port", type=int, default=8765, help="端口，默认 8765")
     sv.add_argument("--open", action="store_true", help="启动后打开浏览器")
     sv.set_defaults(func=cmd_serve)
+
+    lb = sub.add_parser("library", help="素材库：把旧项目导入库里、清理入库中断留下的半截目录")
+    lb.add_argument("action", choices=["import", "sweep"])
+    lb.add_argument("src", nargs="?", help="import：旧的项目目录（通常是 ./out）")
+    lb.add_argument("--to", help="库位置，默认与 serve 同一套解析")
+    lb.add_argument("--apply", action="store_true", help="sweep：真的删掉半截目录，不只是列出")
+    lb.set_defaults(func=cmd_library)
 
     for sp in sub.choices.values():  # also accept `rea-video decompose x.mp4 --env-file ...` and `<cmd> --lang en`
         sp.add_argument("--env-file", default=argparse.SUPPRESS, help=argparse.SUPPRESS)

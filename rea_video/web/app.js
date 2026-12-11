@@ -65,7 +65,7 @@ function card(p) {
         <div class="pname">${esc(p.name || p.slug)}</div>
         <div class="pmeta">${p.duration || "—"} · ${p.res || "—"} · ${p.shots ? p.shots + " 镜" : "—"}</div>
         ${body}
-        <div class="pfoot">${(p.params || []).map((t) => `<span class="tag on">${esc(t)}</span>`).join("")}
+        <div class="pfoot">${p.where === "draft" ? '<span class="tag">草稿</span>' : ""}${(p.params || []).map((t) => `<span class="tag on">${esc(t)}</span>`).join("")}
           <span class="when">${esc(p.when || "")}</span></div>
       </div>
     </button>`);
@@ -74,8 +74,14 @@ function card(p) {
 }
 
 function render() {
-  $("grid").replaceChildren(...projects.map(card));
-  $("count").textContent = projects.length ? `${projects.length} 个项目` : "还没有项目，点右上角「上传视频」";
+  const inLibrary = projects.filter((p) => p.where !== "draft");
+  const drafts = projects.filter((p) => p.where === "draft");
+  $("grid").replaceChildren(...inLibrary.map(card));
+  $("drafts-wrap").hidden = !drafts.length;
+  $("drafts-count").textContent = drafts.length ? `(${drafts.length})` : "";
+  $("grid-drafts").replaceChildren(...drafts.map(card));
+  const seen = projects.length;
+  $("count").textContent = seen ? `${inLibrary.length} 个项目` : "素材库还是空的，点右上角「上传视频」";
   const run = projects.filter((p) => p.state === "running").length;
   const queued = projects.filter((p) => p.state === "queued").length;
   $("queue").hidden = !(run || queued);
@@ -104,6 +110,8 @@ function showDetail(slug) {
   $("dmeta").innerHTML = [
     ["时长", p.duration], ["分辨率", p.res], ["镜头", p.shots ? `${p.shots} 个` : "—"],
     ["拆解耗时", p.took], ["完成时间", p.when],
+    ["位置", p.where === "draft" ? "本机草稿（还没入库）" : "素材库"],
+    ["最后写入", p.updated_by || ""],
   ].map(([k, val]) => `<dt>${k}</dt><dd>${esc(val || "—")}</dd>`).join("");
 
   const busy = p.state === "running" || p.state === "queued";

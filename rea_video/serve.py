@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import defaults as workbench_defaults
-from . import browser, vlmsettings
+from . import browser, library, vlmsettings
 from .i18n import U
 from .util import LOG, read_json, write_json
 
@@ -78,9 +78,11 @@ class Job:
 
 
 class Workbench:
-    def __init__(self, root: Path):
-        self.root = root.resolve()
+    def __init__(self, root: Path, drafts: Path | None = None):
+        self.root = root.resolve()  # 素材库：只放跑完的项目（ADR-0006）
         self.root.mkdir(parents=True, exist_ok=True)
+        self.drafts = (drafts or library.drafts_root()).resolve()  # 本机草稿：拆解在这里跑
+        self.drafts.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, Job] = {}
         self.queue: list[str] = []
         self.downloads: dict[str, dict] = {}
@@ -90,7 +92,14 @@ class Workbench:
 
     # ------------------------------------------------------------ 磁盘
     def dir(self, slug: str) -> Path:
-        return self.root / slug
+        draft = self.drafts / slug
+        return draft if draft.is_dir() else self.root / slug
+
+    def where(self, slug: str) -> str:
+        return "draft" if (self.drafts / slug).is_dir() else "library"
+
+    def _roots(self) -> list[Path]:
+        return [self.drafts, self.root]
 
     def meta(self, slug: str) -> dict:
         try:
@@ -99,24 +108,16 @@ class Workbench:
             return {}
 
     def find_by_hash(self, digest: str) -> str | None:
-        for d in self.root.iterdir():
-            if not d.is_dir() or d.name.startswith("."):
-                continue
-            if (self.meta(d.name) or {}).get("sha256_head") == digest:
-                return d.name
+        for root in self._roots():
+            for d in root.iterdir():
+                if not d.is_dir() or d.name.startswith("."):
+                    continue
+                if (self.meta(d.name) or {}).get("sha256_head") == digest:
+                    return d.name
         return None
 
     def slug_for(self, name: str) -> str:
-        base = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-._").lower() or "clip"
-        base = base[:48]
-        slug, n = base, 2
-        while self.dir(slug).exists():
-            slug = f"{base}-{n}"
-            n += 1
-            if n > 99:
-                slug = f"{base}-{int(_now())}"
-                break
-        return slug
+        return library.free_slug(name, self._roots())
 
     # ------------------------------------------------------------ 上传
     def upload(self, name: str, rfile, length: int, params: dict) -> dict:
@@ -143,18 +144,18 @@ class Workbench:
                         hashed += len(chunk)
             if got != length:
                 raise ValueError(U("上传中断", "upload was cut off"))
-            return self._adopt(name, tmp, digest.hexdigest(), params)
+            return self._adopt(name, tmp, digest.hexdigest(), params, ext=ext)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
 
     def _incoming(self) -> Path:
-        incoming = self.root / ".incoming"
+        incoming = self.drafts / ".incoming"  # 上传/下载的临时文件留在本机，别进同步目录
         incoming.mkdir(exist_ok=True)
         return incoming / f"up-{os.getpid()}-{threading.get_ident()}-{int(_now() * 1000) % 100000}.part"
 
     def _adopt(self, name: str, tmp: Path, digest: str, params: dict,
-               extra: dict | None = None, slug_hint: str | None = None) -> dict:
+               extra: dict | None = None, slug_hint: str | None = None, ext: str | None = None) -> dict:
         """临时文件 → 正式项目。去重、降分辨率、落 `source<ext>`、写 project.json，都在这里。"""
         dup = self.find_by_hash(digest)
         if dup:
@@ -164,9 +165,16 @@ class Workbench:
         slug = self.slug_for(slug_hint or Path(name).stem)
         shrunk = _shrink(tmp, workbench_defaults.load()["max_edge"])
         original = tmp if (shrunk != tmp and tmp.stat().st_size <= KEEP_ORIGINAL) else None
-        d = self.dir(slug)
+        # 上传的临时文件是 `.part`：降分辨率的结果带真后缀，没降就得靠调用方给的扩展名
+        if shrunk != tmp:
+            suffix = shrunk.suffix.lower()
+        else:
+            suffix = (ext or Path(name).suffix or tmp.suffix).lower()
+        if suffix not in VIDEO_EXT:
+            suffix = ".mp4"
+        d = self.drafts / slug  # 新项目先落草稿；拆完再入库（ADR-0006）
         d.mkdir(parents=True)
-        source = "source" + shrunk.suffix.lower()
+        source = "source" + suffix
         shutil.move(str(shrunk), str(d / source))
         meta = {"slug": slug, "name": name, "source": source,
                 "sha256_head": digest, "params": params, "created": _now()}
@@ -197,7 +205,7 @@ class Workbench:
 
     def _download(self, dl_id: str, url: str) -> None:
         info = self.downloads[dl_id]
-        tmpdir = self.root / ".incoming" / dl_id
+        tmpdir = self.drafts / ".incoming" / dl_id
         tmpdir.mkdir(parents=True, exist_ok=True)
         try:
             extra: dict = {"from_url": url}
@@ -220,7 +228,7 @@ class Workbench:
             with open(path, "rb") as f:
                 digest.update(f.read(HASH_BYTES))
             res = self._adopt(name, path, digest.hexdigest(),
-                              workbench_defaults.resolved(), extra,
+                              workbench_defaults.resolved(), extra, ext=path.suffix,
                               slug_hint=f"dy-{meta['aweme_id']}" if extra.get("source_meta", {}).get("aweme_id") else None)
             info.update(state="done", slug=res["slug"], dedupe=res.get("dedupe", False), percent=100, note="")
             if not res["dedupe"]:
@@ -337,7 +345,7 @@ class Workbench:
             shutil.copy2(old, d / "breakdown.prev.json")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.update(vlmsettings.env_for())  # 设置页选的提供商压过 .env（ADR-0004）
-        proc = subprocess.Popen(cmd, cwd=str(self.root), stdout=subprocess.PIPE,
+        proc = subprocess.Popen(cmd, cwd=str(d), stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", env=env)
         job.proc = proc
@@ -362,7 +370,18 @@ class Workbench:
             job.state, job.phase = "canceled", "已取消"
             return
         if code == 0 and (d / "breakdown.json").is_file():
-            job.state, job.phase = "done", "完成"
+            try:
+                target = library.promote(d, self.root, extra={"updated_by": _hostname()})
+                if target.name != slug:  # 库里刚好有同名项目，入库时改了名
+                    with self._lock:
+                        self.jobs[target.name] = self.jobs.pop(slug, job)
+                    job.slug = target.name
+                self._summary_cache.pop(target.name, None)
+                job.state, job.phase = "done", "完成"
+            except OSError as exc:  # 搬不动（同步盘被占用之类）：留在草稿，别把成品弄丢
+                job.state, job.phase = "done", "完成（还在本机草稿，入库失败）"
+                job.error = f"入库失败：{exc}"
+                LOG.warning("promote %s failed: %s", slug, exc)
         else:
             job.state, job.phase = "failed", "失败"
             job.error = (tail[-1].strip() if tail and tail[-1].strip() else job.log) or f"退出码 {code}"
@@ -413,12 +432,15 @@ class Workbench:
 
     def projects(self) -> list[dict]:
         rows = []
-        for d in self.root.iterdir():
-            if not d.is_dir() or d.name.startswith("."):
-                continue
-            if not (d / "breakdown.json").is_file() and not (d / "project.json").is_file():
-                continue
-            rows.append(self.one(d.name))
+        for root, kind in ((self.drafts, "draft"), (self.root, "library")):
+            for d in sorted(root.iterdir()):
+                if not d.is_dir() or d.name.startswith("."):
+                    continue
+                if kind == "library" and not library.is_complete(d):  # 半截入库，不算项目
+                    continue
+                if not (d / "project.json").is_file() and not (d / "breakdown.json").is_file():
+                    continue
+                rows.append(self.one(d.name))
         rows.sort(key=lambda r: (r["state"] == "running", r.get("_when") or 0), reverse=True)
         for r in rows:
             r.pop("_when", None)
@@ -459,6 +481,8 @@ class Workbench:
             "took": _human(s.get("took")) if s.get("took") else "",
             "warn": _vlm_warn(s),
             "report": f"/p/{slug}/report.html" if bd.is_file() else None,
+            "where": self.where(slug),
+            "updated_by": meta.get("updated_by") or "",
             "_when": when,
         }
         if job:
@@ -749,6 +773,13 @@ def _explain(exc: BaseException) -> str:
     if isinstance(exc, (ModuleNotFoundError, FileNotFoundError)):
         return "找不到下载工具（yt-dlp / ffprobe），先装一下"
     return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _hostname() -> str:
+    """入库时记一笔是谁搬的：多机共享后，看出"这条是另一台机器跑的"就靠它。"""
+    import socket
+
+    return socket.gethostname()[:40]
 
 
 def _vlm_warn(s: dict) -> str:
@@ -1042,8 +1073,9 @@ def serve(root: Path, host: str = "127.0.0.1", port: int = 8765, open_browser: b
                            f"rea-video: cannot bind {host}:{port} ({exc}); try rea-video serve --port 8766"))
     httpd.daemon_threads = True
     url = f"http://{host}:{port}/"
-    print(U(f"工作台已在 {url} 运行（项目目录 {wb.root}）。Ctrl-C 停止。",
-            f"Workbench on {url} (projects in {wb.root}). Ctrl-C to stop."))
+    print(U(f"工作台已在 {url} 运行。Ctrl-C 停止。", f"Workbench on {url}. Ctrl-C to stop."))
+    print(U(f"素材库 {wb.root}（跑完的项目放这里，可以放 OneDrive）", f"library {wb.root} (finished projects; safe on OneDrive)"))
+    print(U(f"本机草稿 {wb.drafts}（拆解在这里跑）", f"drafts {wb.drafts} (decompose runs here)"))
     print(U("已中断的项目可以点重跑；队列和正在跑的任务只活在内存里。",
             "Interrupted projects can be rerun; the queue and running jobs live in memory only."))
     if open_browser:
