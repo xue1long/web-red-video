@@ -28,7 +28,8 @@ def load() -> dict:
 
 
 def save(defaults: dict) -> dict:
-    clean = _validate(defaults)
+    """只改传进来的键，没传的保留原值——否则从界面上只存「拆解默认」会把库位置清空。"""
+    clean = _validate({**load(), **(defaults or {})})
     f = path()
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".json.part")

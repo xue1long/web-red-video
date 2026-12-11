@@ -906,6 +906,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 view = vlmsettings.public()
                 view["defaults"] = workbench_defaults.load()
+                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts)}
                 return self._json(view)
             if path.startswith("/api/downloads/"):
                 dl = self.wb.downloads.get(path.rsplit("/", 1)[-1])
@@ -988,9 +989,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 body = self._body_json()
                 if isinstance(body.get("defaults"), dict):
-                    workbench_defaults.save(body["defaults"])
+                    saved = workbench_defaults.save(body["defaults"])
+                    if "library_root" in body["defaults"]:  # 界面上换库：立刻切过去，不用重启
+                        pick = str(saved.get("library_root") or "").strip()
+                        target = Path(pick).expanduser().resolve() if pick else (Path.cwd() / "out").absolute()
+                        target.mkdir(parents=True, exist_ok=True)
+                        with self.wb._lock:  # noqa: SLF001
+                            self.wb.root = target
+                            self.wb._summary_cache.clear()  # noqa: SLF001
+                        LOG.info("library switched to %s", target)
                 view = vlmsettings.public(vlmsettings.save(body) if "providers" in body else None)
                 view["defaults"] = workbench_defaults.load()
+                view["library"] = {"root": str(self.wb.root), "drafts": str(self.wb.drafts)}
                 return self._json(view)
             if path == "/api/settings/models":
                 body = self._body_json()

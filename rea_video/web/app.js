@@ -331,6 +331,7 @@ async function openSettings() {
   catch (e) { toast("读不到设置：" + e.message); return; }
   renderEffective();
   fillDefaults(settingsCache.defaults || {});
+  fillLibrary(settingsCache.library || {});
   const start = settingsCache.providers.find((p) => p.id === settingsCache.active) || settingsCache.providers[0] || null;
   selectProvider(start ? start.id : (settingsCache.presets[0]?.id ?? null));
   $("settings").showModal();
@@ -479,8 +480,40 @@ $("def-save").addEventListener("click", async () => {
   }
 });
 
+// 素材库位置
+function fillLibrary(lib) {
+  $("lib-root").value = lib.root || "";
+  $("lib-drafts").value = lib.drafts || "";
+  $("lib-msg").hidden = true;
+}
+
+$("lib-save").addEventListener("click", async () => {
+  const msg = $("lib-msg");
+  msg.hidden = true;
+  const root = $("lib-root").value.trim();
+  if (!root) {
+    msg.hidden = false;
+    msg.textContent = "库位置不能为空（要回到默认的 ./out，用命令行 --out 或不带参数的 serve）";
+    return;
+  }
+  try {
+    settingsCache = await api("/api/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaults: { library_root: root } }),
+    });
+    fillLibrary(settingsCache.library || {});
+    fillDefaults(settingsCache.defaults || {});
+    toast("已切换到 " + (settingsCache.library?.root || root));
+    await load();
+  } catch (e) {
+    msg.hidden = false;
+    msg.textContent = `切换失败：${e.message}`;
+  }
+});
+
 $("set-close").addEventListener("click", () => $("settings").close());
 $("def-close").addEventListener("click", () => $("settings").close());
+$("lib-close").addEventListener("click", () => $("settings").close());
 $("settings").addEventListener("click", (e) => { if (e.target.id === "settings") e.target.close(); });
 $("settings-open").addEventListener("click", openSettings);
 

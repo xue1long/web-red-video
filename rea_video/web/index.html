@@ -127,6 +127,7 @@
       <div class="setnav-title">设置</div>
       <button class="setnav-item on" data-panel="providers">模型提供商</button>
       <button class="setnav-item" data-panel="defaults">拆解默认</button>
+      <button class="setnav-item" data-panel="library">素材库</button>
     </nav>
 
     <section class="setpane" data-pane="providers">
@@ -196,6 +197,24 @@
       <menu>
         <button class="btn ghost" id="def-close">关闭</button>
         <button class="btn" id="def-save">保存</button>
+      </menu>
+    </section>
+
+    <section class="setpane" data-pane="library" hidden>
+      <h2>素材库</h2>
+      <p class="hint">跑完的项目放这里。可以指向 OneDrive 里的文件夹，几台机器共用同一份；拆解本身在本机草稿区跑，草稿不会进这个目录。</p>
+
+      <div class="setform">
+        <label>库位置<input id="lib-root" type="text" placeholder="D:\OneDrive\rea-video-library" autocomplete="off" spellcheck="false"></label>
+        <label>本机草稿（只读）<input id="lib-drafts" type="text" disabled></label>
+      </div>
+
+      <p class="hint">换库不会搬走旧库里的项目；旧项目用 <code>rea-video library import</code> 搬过来。</p>
+      <p class="hint err" id="lib-msg" hidden></p>
+
+      <menu>
+        <button class="btn ghost" id="lib-close">关闭</button>
+        <button class="btn" id="lib-save">保存并切换</button>
       </menu>
     </section>
   </div>
