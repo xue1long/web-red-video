@@ -23,6 +23,78 @@ CHROME_HINTS = [
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
 
+_SNIFF_SCRIPT = r"""
+import json, sys, time
+url = sys.argv[1]
+out = {"ok": False, "candidates": [], "title": ""}
+try:
+    from playwright.sync_api import sync_playwright
+except Exception as exc:
+    print(json.dumps({"ok": False, "error": "no_playwright: %s" % exc}))
+    raise SystemExit(0)
+
+chrome = None
+for cand in CHROME_HINTS_LITERAL:
+    import os
+    if cand and os.path.isfile(cand):
+        chrome = cand
+        break
+
+hits = []
+EXT = (".m3u8", ".mp4", ".webm", ".mkv", ".mov")
+
+def keep(u):
+    path = u.split("?")[0].lower()
+    return path.endswith(EXT) and u not in hits
+
+with sync_playwright() as p:
+    kw = {"headless": True}
+    if chrome:
+        kw["executable_path"] = chrome
+    b = p.chromium.launch(**kw)
+    ctx = b.new_context(locale="zh-CN")
+    pg = ctx.new_page()
+
+    def on_response(r):
+        try:
+            ct = (r.headers or {}).get("content-type", "")
+        except Exception:
+            ct = ""
+        if ct.startswith("video/") and "mp2t" not in ct:
+            if r.url not in hits:
+                hits.append(r.url)
+        elif keep(r.url):
+            hits.append(r.url)
+
+    pg.on("response", on_response)
+    pg.goto(url, wait_until="domcontentloaded", timeout=45000)
+    deadline = time.time() + 12
+    while time.time() < deadline and not hits:
+        time.sleep(0.5)
+    time.sleep(1.5)
+    try:
+        title = pg.eval_on_selector('meta[property="og:title"]', "e => e.content") or ""
+    except Exception:
+        title = ""
+    if not title:
+        try:
+            title = pg.eval_on_selector("h1", "e => e.innerText") or ""
+        except Exception:
+            title = ""
+    if not title:
+        title = pg.title()
+    try:
+        src = pg.eval_on_selector("video", "v => v.currentSrc || v.src || ''")
+        if src.startswith("http") and src not in hits:
+            hits.append(src)
+    except Exception:
+        pass
+    b.close()
+
+out.update(ok=bool(hits), candidates=hits[:12], title=(title or "").strip()[:120])
+print(json.dumps(out, ensure_ascii=False))
+"""
+
 _SCRIPT = r"""
 import json, sys, time
 url = sys.argv[1]
@@ -124,16 +196,28 @@ def interpreter() -> str | None:
 
 def harvest(url: str, timeout: float = 90.0) -> dict:
     """打开作品页，返回 {ok, video_url, meta}，或者 {ok: False, error}。"""
+    return _run(_SCRIPT, url, timeout, "浏览器 90 秒没打开这个页面")
+
+
+def sniff(url: str, timeout: float = 90.0) -> dict:
+    """通用嗅探：打开任意页面，收集它真正去拉的 m3u8 / mp4 地址（HLS 站点都靠这个）。
+
+    返回 {ok, candidates: [...], title}；拿不到就 ok=False，调用方报"这个页面没有能下的视频"。
+    """
+    return _run(_SNIFF_SCRIPT, url, timeout, "浏览器 90 秒没打开这个页面")
+
+
+def _run(script: str, url: str, timeout: float, timeout_msg: str) -> dict:
     py = interpreter()
     if not py:
         return {"ok": False, "error": "no_playwright",
                 "hint": "装个 playwright（pip install playwright），或用 REA_BROWSER_PYTHON 指向装了的解释器"}
-    script = _SCRIPT.replace("CHROME_HINTS_LITERAL", repr(CHROME_HINTS))
     try:
-        got = subprocess.run([py, "-c", script, url], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=timeout)
+        got = subprocess.run([py, "-c", script.replace("CHROME_HINTS_LITERAL", repr(CHROME_HINTS)), url],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "浏览器 90 秒没打开这个页面"}
+        return {"ok": False, "error": timeout_msg}
     for line in reversed((got.stdout or "").strip().splitlines()):
         line = line.strip()
         if line.startswith("{"):

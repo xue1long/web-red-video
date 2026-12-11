@@ -35,7 +35,13 @@ MAX_UPLOAD = 2 * 1024 ** 3
 HASH_BYTES = 64 << 20
 KEEP_ORIGINAL = 800 << 20  # 降分辨率之后原片还留不留：超过这个大小就只留转好的那版
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
-SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# 项目目录名允许中文（库里叫「阿果的鞋」比叫 clip-2 好认），只挡住分隔符、通配符和控制字符；
+# 再单独排除 . 和 ..，剩下的由 _static 的 relative_to 兜住路径穿越。
+SLUG_RE = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,64}$")
+
+
+def _valid_slug(name: str) -> bool:
+    return bool(name) and name not in (".", "..") and bool(SLUG_RE.match(name))
 SHOT_RE = re.compile(r"shot_(\d{3})")
 # "13:22:01 INFO packaging layer: ..." → 只留消息体
 _LOG_LINE = re.compile(r"^(?:\d{2}:\d{2}:\d{2}\s+)?(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(.*)$")
@@ -225,7 +231,15 @@ class Workbench:
                 if meta:
                     extra["source_meta"] = meta
             else:
-                name, path = _fetch_ytdlp(url, tmpdir, info)
+                try:
+                    name, path = _fetch_ytdlp(url, tmpdir, info)
+                except ValueError as exc:
+                    if not _page_worth_trying(exc):
+                        raise
+                    LOG.info("yt-dlp 不认 %s，改用浏览器嗅页面", url)
+                    name, path, page_meta = _fetch_from_page(url, tmpdir, info)
+                    if page_meta:
+                        extra["source_meta"] = page_meta
             from .media import MediaError, require_tools, video_info
 
             require_tools(("ffprobe",))
@@ -354,6 +368,10 @@ class Workbench:
             shutil.copy2(old, d / "breakdown.prev.json")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.update(vlmsettings.env_for())  # 设置页选的提供商压过 .env（ADR-0004）
+        # 子进程的 cwd 是项目目录，所以把包的位置塞进 PYTHONPATH：服务可能是从仓库目录用
+        # `python -m rea_video` 起的（那时包只靠 cwd 可导入），换目录后就找不到了
+        pkg_root = str(Path(__file__).resolve().parent.parent)
+        env["PYTHONPATH"] = os.pathsep.join([p for p in (pkg_root, env.get("PYTHONPATH", "")) if p])
         proc = subprocess.Popen(cmd, cwd=str(d), stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", env=env)
@@ -776,6 +794,91 @@ def _fetch_signed(url: str, dest: Path, info: dict, referer: str = "") -> None:
         raise ValueError("签名地址什么都没下到（可能已过期，重试一次）")
 
 
+def _page_worth_trying(exc: BaseException) -> bool:
+    """yt-dlp 认不了这个链接（或要登录/风控）：值得让浏览器去嗅一下页面自己拉什么流。"""
+    why = str(exc).lower()
+    return any(k in why for k in ("unsupported url", "cookie", "login", "sign in",
+                                  "no module named yt_dlp", "没有 yt-dlp"))
+
+
+def _best_variant(url: str, max_edge: int) -> str:
+    """m3u8 是 master 的话，挑一档不超过清晰度上限里最高的；不是 master 就原样返回。"""
+    from . import __version__
+    from .util import _proxy_map
+
+    if ".m3u8" not in url.lower():
+        return url
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler(_proxy_map()), _SafeRedirect())
+    try:
+        with opener.open(urllib.request.Request(url, headers={"User-Agent": f"rea-video/{__version__}"}),
+                         timeout=20) as resp:
+            text = resp.read(1 << 20).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return url  # 拿不到 playlist 就交给 ffmpeg 自己挑
+    lines = text.splitlines()
+    return _pick_from_master(lines, url, max_edge)
+
+
+def _pick_from_master(lines: list[str], base: str, max_edge: int) -> str:
+    """从 master playlist 里挑一档：不超过 max_edge 里最高的；挑不出来就把 base 原样返回。"""
+    best: tuple[int, int, str] | None = None
+    for i, line in enumerate(lines):
+        if not line.startswith("#EXT-X-STREAM-INF"):
+            continue
+        uri = next((l.strip() for l in lines[i + 1:] if l.strip() and not l.startswith("#")), "")
+        if not uri:
+            continue
+        res = re.search(r"RESOLUTION=(\d+)x(\d+)", line)
+        band = re.search(r"BANDWIDTH=(\d+)", line)
+        width = int(res.group(1)) if res else 0
+        if max_edge and width > max_edge:
+            continue
+        cand = (width, int(band.group(1)) if band else 0, urllib.parse.urljoin(base, uri))
+        if best is None or cand[:2] > best[:2]:
+            best = cand
+    return best[2] if best else base
+
+
+def _ffmpeg_pull(url: str, dest: Path) -> None:
+    """ffmpeg 直接拉 HLS / 直链（-c copy 不转码），走和别处一样的代理设置。"""
+    from .util import _proxy_map
+
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    proxy = _proxy_map().get("https") or _proxy_map().get("http")
+    if proxy:
+        env["http_proxy"] = env["https_proxy"] = proxy
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", url, "-c", "copy",
+           "-movflags", "+faststart", str(dest)]
+    done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", env=env, timeout=1800)
+    if done.returncode != 0 or not dest.is_file() or not dest.stat().st_size:
+        raise ValueError(f"ffmpeg 拉流失败：{(done.stderr or '').strip()[-200:]}")
+
+
+def _fetch_from_page(url: str, tmpdir: Path, info: dict) -> tuple[str, Path, dict]:
+    """yt-dlp 不认的页面（HLS 站居多）：用浏览器看它自己请求了哪些 m3u8/mp4，再交给 ffmpeg 拉。"""
+    from . import browser
+
+    got = browser.sniff(url)
+    cands = [u for u in (got.get("candidates") or []) if u.startswith("http")]
+    if not got.get("ok") or not cands:
+        raise ValueError(f"这个页面没有能下载的视频地址：{_explain_browser(got)}")
+    max_edge = int(workbench_defaults.load()["max_edge"] or 0)
+    dest = tmpdir / "video.mp4"
+    last: Exception | None = None
+    for cand in cands[:4]:
+        try:
+            target = _best_variant(cand, max_edge)
+            info["note"] = f"正在从 {urllib.parse.urlparse(target).netloc} 拉流"
+            _ffmpeg_pull(target, dest)
+            meta = {"title": got.get("title") or "", "source_page": url}
+            return _clean_name(got.get("title") or "video"), dest, {k: v for k, v in meta.items() if v}
+        except (ValueError, OSError) as exc:
+            last = exc
+            dest.unlink(missing_ok=True)
+    raise ValueError(f"播放地址都拉不动：{last}")
+
+
 def _explain(exc: BaseException) -> str:
     if isinstance(exc, ValueError):
         return str(exc)
@@ -928,12 +1031,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_projects(path)
             if path.startswith("/p/"):
                 parts = path.split("/", 3)
-                if len(parts) < 4 or not SLUG_RE.match(parts[2]):
+                if len(parts) < 4 or not _valid_slug(parts[2]):
                     return self._error(400, "bad project")
                 return self._static(self.wb.dir(parts[2]), parts[3])
             if path.startswith("/m/"):
                 slug = path[3:]
-                if not SLUG_RE.match(slug):
+                if not _valid_slug(slug):
                     return self._error(400, "bad project")
                 media = self.wb.media(slug)
                 return self._file(media) if media else self._error(404, "no video")
@@ -950,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 2:
             return self._json(self.wb.projects())
         slug = parts[2]
-        if not SLUG_RE.match(slug) or not self.wb.dir(slug).is_dir():
+        if not _valid_slug(slug) or not self.wb.dir(slug).is_dir():
             return self._error(404, "no such project")
         if len(parts) == 3:
             row = self.wb.one(slug)
@@ -1062,7 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
             parts = [p for p in path.split("/") if p]
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "projects":
                 slug, action = parts[2], parts[3]
-                if not SLUG_RE.match(slug) or not self.wb.dir(slug).is_dir():
+                if not _valid_slug(slug) or not self.wb.dir(slug).is_dir():
                     return self._error(404, "no such project")
                 if action == "run":
                     if self.headers.get("Content-Length"):  # 详情页的「重跑」可以顺手改这套参数
@@ -1087,7 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in urllib.parse.unquote(urllib.parse.urlparse(self.path).path).split("/") if p]
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "projects":
             slug = parts[2]
-            if not SLUG_RE.match(slug):
+            if not _valid_slug(slug):
                 return self._error(400, "bad project")
             if not self.wb.dir(slug).is_dir():
                 return self._error(404, "no such project")
