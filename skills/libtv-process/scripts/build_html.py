@@ -114,6 +114,11 @@ def main():
         rel = url2file.get(url)
         return f"files/{rel}" if rel else ""
 
+    MISSING = "素材未随档案入库（打包时用 --slim 跳过），本机原目录里还有"
+
+    def has(rel: str) -> bool:
+        return bool(rel) and (case / rel).exists()
+
     def dur_of(n):
         return sum((o["duration"] or 0) for o in n["outputs"])
 
@@ -151,19 +156,25 @@ def main():
         out = []
         if n["type"] == "video":
             for o in n["outputs"]:
-                if f(o["url"]):
-                    out.append(f'<video controls preload="metadata" src="{f(o["url"])}"></video>')
+                src = f(o["url"])
+                if has(src):
+                    out.append(f'<video controls preload="metadata" src="{src}"></video>')
+                elif src:
+                    out.append(f'<div class="dim" style="font-size:12px">{MISSING}</div>')
         elif n["type"] == "audio":
             for o in n["outputs"]:
-                if f(o["url"]):
+                src = f(o["url"])
+                if has(src):
                     lbl = hhmmss(o["duration"]) if o["duration"] else "音频"
-                    out.append(f'<div><audio controls preload="none" src="{f(o["url"])}"></audio>'
+                    out.append(f'<div><audio controls preload="none" src="{src}"></audio>'
                                f'<span class="pill">{lbl}</span></div>')
+                elif src:
+                    out.append(f'<div class="dim" style="font-size:12px">{MISSING}</div>')
         else:
             figs = [f'<figure><a href="{f(o["url"])}" target="_blank">'
                     f'<img loading="lazy" src="{f(o["url"])}" alt=""></a>'
                     f'<figcaption>{o["width"]}×{o["height"]}</figcaption></figure>'
-                    for o in n["outputs"] if f(o["url"])]
+                    for o in n["outputs"] if has(f(o["url"]))]
             if figs:
                 out.append('<div class="thumbs">' + "".join(figs) + "</div>")
         return "".join(out)
@@ -172,7 +183,7 @@ def main():
         figs = [f'<figure title="{e(r["label"])}"><a href="{f(r["url"])}" target="_blank">'
                 f'<img loading="lazy" src="{f(r["url"])}" alt=""></a>'
                 f'<figcaption>{e(r["label"])}</figcaption></figure>'
-                for r in n["refs"] if f(r["url"])]
+                for r in n["refs"] if has(f(r["url"]))]
         if not figs:
             return ""
         return ('<div class="dim" style="font-size:12px;margin-top:8px">参考图（输入）</div>'
@@ -294,6 +305,16 @@ def main():
                 "<th style='width:26%'>本项目拆解对应的维度</th><th>差异 / 结论</th></tr>"
                 + body + "</table>")
 
+    def tables_html():
+        """brief.tables：任意张附表，用来放逐镜对照这类证据。[{title, head, rows}]"""
+        out = []
+        for t in brief.get("tables") or []:
+            head = "".join(f"<th>{e(h)}</th>" for h in t.get("head") or [])
+            body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in t.get("rows") or [])
+            note = f'<p class="dim" style="font-size:12px">{e(t["note"])}</p>' if t.get("note") else ""
+            out.append(f"<h3>{e(t.get('title', ''))}</h3><table><tr>{head}</tr>{body}</table>{note}")
+        return "".join(out)
+
     name = brief.get("name") or src.get("name") or "创作过程"
     subtitle = brief.get("subtitle") or "官方创作过程 · 分步详解"
     stats = f"""<div class="stat">
@@ -369,6 +390,7 @@ def main():
 <h2 id="compare">③ 与本项目拆解的对比</h2>
 {'<div class="todo">' + e(brief['pending']) + '</div>' if brief.get('pending') else ''}
 {compare_html()}
+{tables_html()}
 {('<h3>已经能确定对上的</h3><ul>' + confirmed + '</ul>') if confirmed else ''}
 {('<h3>拆解完成后要补的</h3><ol>' + todo + '</ol>') if todo else ''}
 
